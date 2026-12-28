@@ -6,10 +6,8 @@ G.initLocalComplete = false;
 var cacheData = { init: true };
 G.blockUrlSet = new Set();    // 屏蔽网址列表
 
-// 避免抓取列表
-G.damnUrl = [
-    /^https:\/\/.*\.douyin\.com\/.*$/i,
-];
+// 避免抓取列表 (自用版已移除扩展自身的强制屏蔽列表)
+G.damnUrl = [];
 G.damnUrlSet = new Set();
 
 // UMP 解码 (YouTube) 的代码内开关 商店发行版改为 false
@@ -236,6 +234,7 @@ G.OptionLists = {
     sidePanel: false,   // 侧边栏
     deepSearch: false, // 常开深度搜索
     umpDecode: true,  // 解码 YouTube 的 UMP 媒体流 (页面内解码 轨道以 blob 地址加入资源列表)
+    mseTracker: false, // 页面主世界 MSE <-> 网络流精确绑定追踪器 (默认关闭，避免全站 MAIN 世界注入影响风控/验证页)
 
     // MQTT 配置
     send2MQTT: false,
@@ -519,8 +518,9 @@ function InitOptions() {
         // 侧边栏
         chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: items.sidePanel });
 
-        // 右键菜单注册
-        contextMenusInit(items.contextMenus);
+        // 右键菜单注册 只由后台来做 (findMedia 只有后台有)
+        // 每个扩展页面都注册一遍的话 几个页面同时删除重建 会报 Cannot create item with duplicate id
+        (typeof findMedia == 'function') && contextMenusInit(items.contextMenus);
 
         G = { ...items, ...G };
 
@@ -602,7 +602,7 @@ chrome.storage.onChanged.addListener(function (changes, namespace) {
             continue;
         }
         if (key == "contextMenus") {
-            contextMenusInit(newValue);
+            (typeof findMedia == 'function') && contextMenusInit(newValue);
             continue;
         }
         G[key] = newValue;

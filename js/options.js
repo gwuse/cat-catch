@@ -19,6 +19,9 @@ chrome.storage.sync.get(G.OptionLists, function (items) {
     if (!G.umpSupport || G.isFirefox) {
         $("#umpDecode").closest(".item").hide();
     }
+    if (G.isFirefox) {
+        $("#mseTracker").closest(".item").hide();
+    }
     $(`<style>${items.css}</style>`).appendTo("head");
     const $extList = $("#extList");
     for (let key in items.Ext) {

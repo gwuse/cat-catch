@@ -1106,5 +1106,8 @@
   },
   "splitAvMergedHint": {
     "message": "音视频分离流 · 点击下载自动无损合并音轨"
+  },
+  "mseTracker": {
+    "message": "MSE 流精确绑定追踪（实验性，默认关闭；可能影响风控/人机验证页）"
   }
 }

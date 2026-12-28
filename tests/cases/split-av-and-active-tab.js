@@ -263,6 +263,16 @@ test('分离音视频流自动折叠合并下载与当前页面定位', async (c
     const browser = await launch();
     c.defer(browser.close);
 
+    // 验证动态开关：开启 mseTracker 后等待 Service Worker 注册 js/mse-tracker.js，测试结束恢复默认关闭
+    await browser.sw.eval(`(async () => {
+        await chrome.storage.sync.set({ mseTracker: true });
+    })()`);
+    await until(() => browser.sw.eval(`(async () => {
+        const list = await chrome.scripting.getRegisteredContentScripts({ ids: ['mse-tracker'] });
+        return list.length === 1;
+    })()`), 6000);
+    c.defer(() => browser.sw.eval(`chrome.storage.sync.set({ mseTracker: false })`).catch(() => {}));
+
     const modalPage = await browser.open(site.origin + '/profile-modal');
     const modalTabId = await browser.tabId('/profile-modal');
 

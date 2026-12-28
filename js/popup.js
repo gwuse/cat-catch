@@ -34,8 +34,6 @@ const filterExt = new Map();
 let duplicateFilenamesSet = null;
 // 当前所在页面
 let activeTab = true;
-// 储存下载id
-const downData = [];
 // 图标地址
 const favicon = new Map();
 // 当前页面DOM
@@ -44,15 +42,20 @@ let pageDOM = undefined;
 chrome.runtime.sendMessage(chrome.runtime.id, { Message: "HeartBeat" });
 // 清理冗余数据
 chrome.runtime.sendMessage(chrome.runtime.id, { Message: "clearRedundant" });
-// 监听下载 出现服务器拒绝错误 调用下载器
-chrome.downloads.onChanged.addListener(function (item) {
-  if (G.catDownload) { delete downData[item.id]; return; }
-  const errorList = ["SERVER_BAD_CONTENT", "SERVER_UNAUTHORIZED", "SERVER_FORBIDDEN", "SERVER_UNREACHABLE", "SERVER_CROSS_ORIGIN_REDIRECT", "SERVER_FAILED", "NETWORK_FAILED"];
-  if (item.error && errorList.includes(item.error.current) && downData[item.id]) {
-    catDownload(downData[item.id]);
-    delete downData[item.id];
-  }
-});
+// 登记原生下载到后台兜底 (失败或防盗链返回假 200 HTML 时由后台自动改用猫抓下载器重试)
+function registerBgDownload(downloadId, data) {
+  if (!downloadId || !data || typeof data.url !== "string" || !/^https?:\/\//i.test(data.url)) { return; }
+  chrome.runtime.sendMessage({
+    Message: "registerBgDownloadRescue",
+    downloadId: downloadId,
+    info: {
+      requestId: data.requestId,
+      url: data.url,
+      pageUrl: data.webUrl || data.initiator || "",
+      ext: (data.ext || "").toLowerCase()
+    }
+  }, function () { void chrome.runtime.lastError; });
+}
 // 复选框状态 点击返回或者全选后 影响新加入的资源 复选框勾选状态
 let checkboxState = true;
 
@@ -434,7 +437,7 @@ function AddMedia(data, currentTab = true) {
         saveAs: G.saveAs,
         // 嗅探到的是 POST 请求 使用相同的方法下载
         ...(data.method == "POST" ? { method: "POST" } : {})
-      }, function (id) { downData[id] = data; });
+      }, function (id) { registerBgDownload(id, data); });
     });
     return false;
   });
@@ -710,7 +713,7 @@ $('#DownFile').click(function () {
         url: data.url,
         filename: data.downFileName,
         ...(data.method == "POST" ? { method: "POST" } : {})
-      }, function (id) { downData[id] = data; });
+      }, function (id) { registerBgDownload(id, data); });
     }, index * 100);
   };
 });

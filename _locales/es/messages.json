@@ -1106,5 +1106,8 @@
   },
   "splitAvMergedHint": {
     "message": "Split video + audio tracks · Click Download to merge audio automatically"
+  },
+  "mseTracker": {
+    "message": "MSE stream binding tracker (experimental, may affect strict/CAPTCHA sites)"
   }
 }

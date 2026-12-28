@@ -1106,5 +1106,8 @@
   },
   "splitAvMergedHint": {
     "message": "Split video + audio tracks · Click Download to merge audio automatically"
+  },
+  "mseTracker": {
+    "message": "MSE 串流精確綁定追蹤（實驗性，預設關閉；可能影響風控/人機驗證頁）"
   }
 }

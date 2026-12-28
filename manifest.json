@@ -16,7 +16,7 @@
     "128": "/img/icon128.png"
   },
   "manifest_version": 3,
-  "minimum_chrome_version": "93",
+  "minimum_chrome_version": "109",
   "name": "__MSG_catCatch__",
   "homepage_url": "https://github.com/xifangczy/cat-catch",
   "options_ui": {
@@ -71,19 +71,6 @@
     "<all_urls>"
   ],
   "content_scripts": [
-    {
-      "matches": [
-        "https://*/*",
-        "http://*/*"
-      ],
-      "js": [
-        "js/mse-tracker.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN",
-      "all_frames": true,
-      "match_about_blank": true
-    },
     {
       "matches": [
         "https://*/*",

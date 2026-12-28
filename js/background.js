@@ -14,6 +14,42 @@ if (G.umpSupport && !G.isFirefox) {
     importScripts("/js/ump.background.js");
 }
 
+// MSE 绑定追踪器 (js/mse-tracker.js) 改为按设置动态注册，默认关闭，避免全站 MAIN 世界注入影响风控/人机验证页
+const MSE_TRACKER_SCRIPT_ID = "mse-tracker";
+const MSE_TRACKER_MATCHES = ["https://*/*", "http://*/*"];
+let mseTrackerRegisterQueue = Promise.resolve();
+function mseTrackerRegister() {
+    if (G.isFirefox || !chrome.scripting?.registerContentScripts) { return; }
+    if (!G.initSyncComplete) {
+        setTimeout(mseTrackerRegister, 500);
+        return;
+    }
+    mseTrackerRegisterQueue = mseTrackerRegisterQueue.then(async function () {
+        const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [MSE_TRACKER_SCRIPT_ID] });
+        const want = !!(G.enable && G.mseTracker);
+        if (want && !scripts.length) {
+            await chrome.scripting.registerContentScripts([{
+                id: MSE_TRACKER_SCRIPT_ID,
+                matches: MSE_TRACKER_MATCHES,
+                js: ["js/mse-tracker.js"],
+                runAt: "document_start",
+                world: "MAIN",
+                allFrames: true
+            }]);
+        } else if (!want && scripts.length) {
+            await chrome.scripting.unregisterContentScripts({ ids: [MSE_TRACKER_SCRIPT_ID] });
+        }
+    }).catch(function (error) {
+        console.log(error);
+    });
+}
+mseTrackerRegister();
+chrome.storage.onChanged.addListener(function (changes, namespace) {
+    if (namespace == "sync" && (changes.mseTracker || changes.enable)) {
+        setTimeout(mseTrackerRegister, 0);
+    }
+});
+
 // 全局变量
 const tabSaveTimers = new Map();
 const reFilename = /filename="?([^"]+)"?/;
@@ -215,7 +251,7 @@ function findMedia(data, isRegex = false, filter = false, timer = false) {
                 return;
             }
             result.shift();
-            result = result.map(str => decodeURIComponent(str));
+            result = result.map(str => tryDecodeFileName(str, decodeURIComponent));
             if (!result[0].startsWith('https://') && !result[0].startsWith('http://')) {
                 result[0] = urlParsing.protocol + "//" + data.url;
             }
@@ -244,7 +280,7 @@ function findMedia(data, isRegex = false, filter = false, timer = false) {
         if (!filter && data.header?.attachment != undefined) {
             const res = data.header.attachment.match(reFilename);
             if (res && res[1]) {
-                [name, ext] = fileNameParse(decodeURIComponent(res[1]));
+                [name, ext] = fileNameParse(tryDecodeFileName(res[1], decodeURIComponent));
                 filter = CheckExtension(ext, 0);
                 if (filter == "break") { return; }
             }
@@ -684,6 +720,19 @@ chrome.runtime.onMessage.addListener(function (Message, sender, sendResponse) {
         sendResponse("ok");
         return true;
     }
+    // 登记需要后台兜底的浏览器原生下载 (弹窗关闭后仍生效，可识别假 200 HTML 拦截页)
+    if (Message.Message == "registerBgDownloadRescue") {
+        if (Message.downloadId > 0 && Message.info && typeof Message.info.url === "string" && /^https?:\/\//i.test(Message.info.url)) {
+            const key = BG_DL_PREFIX + Message.downloadId;
+            getSessionStore().set({ [key]: Message.info }, function () {
+                void chrome.runtime.lastError;
+                sendResponse("ok");
+            });
+            return true;
+        }
+        sendResponse("skip");
+        return true;
+    }
     // 清理冗余数据
     if (Message.Message == "clearRedundant") {
         clearRedundant();
@@ -979,14 +1028,51 @@ const runCommands = (command, data) => {
         });
     }
 }
+const BG_DL_PREFIX = "bgDown_";
+const BG_DL_ERROR_LIST = ["SERVER_BAD_CONTENT", "SERVER_UNAUTHORIZED", "SERVER_FORBIDDEN", "SERVER_UNREACHABLE", "SERVER_CROSS_ORIGIN_REDIRECT", "SERVER_FAILED", "NETWORK_FAILED"];
+function bgRescueDownload(downloadId, info) {
+    getSessionStore().remove(BG_DL_PREFIX + downloadId, function () { void chrome.runtime.lastError; });
+    chrome.downloads.erase({ id: downloadId }, function () {
+        chrome.runtime.lastError && console.error(chrome.runtime.lastError);
+    });
+    const url = info.requestId
+        ? `downloader.html?requestId=${encodeURIComponent(info.requestId)}`
+        : `downloader.html?JSON=${encodeURIComponent(JSON.stringify({ requestHeaders: info.pageUrl ? { referer: info.pageUrl } : undefined, url: info.url }))}&autoClose=true`;
+    chrome.tabs.create({ url: url, active: false });
+}
 chrome.downloads.onChanged.addListener(function (item) {
-    if (G.catDownload) { delete G.downDataImageSave; return; }
-    const errorList = ["SERVER_BAD_CONTENT", "SERVER_UNAUTHORIZED", "SERVER_FORBIDDEN", "SERVER_UNREACHABLE", "SERVER_CROSS_ORIGIN_REDIRECT", "SERVER_FAILED", "NETWORK_FAILED"];
-    if (item.error && errorList.includes(item.error.current) && G.downDataImageSave) {
+    if (G.catDownload) {
+        delete G.downDataImageSave;
+        getSessionStore().remove(BG_DL_PREFIX + item.id, function () { void chrome.runtime.lastError; });
+        return;
+    }
+    if (item.error && BG_DL_ERROR_LIST.includes(item.error.current) && G.downDataImageSave) {
         const data = { requestHeaders: { referer: G.downDataImageSave.pageUrl }, requestId: G.tabId, url: G.downDataImageSave.srcUrl };
-        chrome.tabs.create({ url: `downloader.html?JSON=${JSON.stringify(data)}&autoClose=true`, active: false });
+        chrome.tabs.create({ url: `downloader.html?JSON=${encodeURIComponent(JSON.stringify(data))}&autoClose=true`, active: false });
         delete G.downDataImageSave;
     }
+    const key = BG_DL_PREFIX + item.id;
+    getSessionStore().get(key, function (store) {
+        const info = store && store[key];
+        if (!info) { return; }
+        if (item.error && BG_DL_ERROR_LIST.includes(item.error.current)) {
+            bgRescueDownload(item.id, info);
+            return;
+        }
+        if (item.state && item.state.current === "complete") {
+            chrome.downloads.search({ id: item.id }, function (items) {
+                const it = items && items[0];
+                const isHtmlTarget = info.ext === "html" || info.ext === "htm";
+                if (it && !isHtmlTarget && /text\/html|application\/xhtml\+xml/i.test(it.mime || "")) {
+                    bgRescueDownload(item.id, info);
+                } else {
+                    getSessionStore().remove(key, function () { void chrome.runtime.lastError; });
+                }
+            });
+        } else if (item.state && item.state.current === "interrupted" && !item.error) {
+            getSessionStore().remove(key, function () { void chrome.runtime.lastError; });
+        }
+    });
 });
 
 /**
@@ -1086,13 +1172,17 @@ function CheckType(dataType, dataSize) {
 function plainText(text) {
     return typeof text == "string" ? text.replace(/[<>"'&]/g, "") : text;
 }
+// 文件名里的 % 可能是普通字符 解码失败时保留原名继续检查后缀
+function tryDecodeFileName(name, decode) {
+    try { return decode(name); } catch (e) { return name; }
+}
 /**
  * 获取文件名及扩展名
  * @param {String} pathname 
  * @returns {Array}
  */
 function fileNameParse(pathname) {
-    let fileName = decodeURI(pathname.split("/").pop());
+    let fileName = tryDecodeFileName(pathname.split("/").pop(), decodeURI);
     let ext = fileName.split(".");
     ext = ext.length == 1 ? undefined : plainText(ext.pop().toLowerCase());
     return [fileName, ext ? ext : undefined];
